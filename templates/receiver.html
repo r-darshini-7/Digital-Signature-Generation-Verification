@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Digital Signature Studio — Receiver</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="card">
+    <div class="header-row">
+      <span class="badge">Receiver Node • Decrypt &amp; Verify</span>
+      <button type="button" class="btn btn-sm btn-outline" id="regenKeyBtn">Regenerate Receiver Keys</button>
+    </div>
+    <h1>Digital Signature Inbox</h1>
+    <p class="subtitle">Listening automatically via Receiver Public Key (<span id="fpLabel">{{ receiver_fingerprint }}...</span>)</p>
+
+    <div class="key-grid">
+      <div class="key-panel">
+        <label>Receiver Public Key <span class="key-tag tag-public">Node Identity</span></label>
+        <div class="mono-box" id="receiverPublicBox">{{ receiver_public_key }}</div>
+      </div>
+      <div class="key-panel">
+        <label>Receiver Private Key <span class="key-tag tag-private">Decryption Key</span></label>
+        <div class="mono-box" id="receiverPrivateBox">{{ receiver_private_key }}</div>
+      </div>
+    </div>
+
+    <div id="incomingSection" style="display: none;">
+      <div class="section-title">Incoming Signed &amp; Encrypted Transmissions</div>
+      <div id="incomingList"></div>
+    </div>
+
+    <div class="section-title">Accepted Transmissions</div>
+    <div id="acceptedList">
+      <p class="empty-state">No accepted transmissions yet. Waiting for sender...</p>
+    </div>
+
+    <div id="verifySection" style="display: none;">
+      <div class="section-title">Decrypt &amp; Verify Selected Transmission</div>
+      <div class="form-group">
+        <label for="senderPublicKeyVerify">Sender's Public Key (Used to Verify Digital Signature)</label>
+        <textarea
+          id="senderPublicKeyVerify"
+          style="font-family: Consolas, monospace; font-size: 11px; min-height: 90px;"
+        ></textarea>
+      </div>
+      <div class="mono-box" id="selectedMeta"></div>
+
+      <div class="btn-row">
+        <button type="button" class="btn" id="verifyBtn">Decrypt &amp; Verify Signature</button>
+        <button type="button" class="btn btn-tamper" id="tamperBtn">Simulate Tampering</button>
+      </div>
+
+      <div class="result-box" id="resultBox">
+        <h4 id="resultHeading"></h4>
+        <p id="verifiedContent"></p>
+        <div class="hash-meta" id="hashDetails"></div>
+        <a id="downloadBtn" class="btn btn-sm btn-accept" style="display: none; margin-top: 12px; text-decoration: none;" download>
+          Download Verified File
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const regenKeyBtn = document.getElementById("regenKeyBtn");
+    const fpLabel = document.getElementById("fpLabel");
+    const receiverPublicBox = document.getElementById("receiverPublicBox");
+    const receiverPrivateBox = document.getElementById("receiverPrivateBox");
+    const incomingSection = document.getElementById("incomingSection");
+    const incomingList = document.getElementById("incomingList");
+    const acceptedList = document.getElementById("acceptedList");
+    const verifySection = document.getElementById("verifySection");
+    const senderPublicKeyVerify = document.getElementById("senderPublicKeyVerify");
+    const selectedMeta = document.getElementById("selectedMeta");
+    const verifyBtn = document.getElementById("verifyBtn");
+    const tamperBtn = document.getElementById("tamperBtn");
+    const resultBox = document.getElementById("resultBox");
+    const resultHeading = document.getElementById("resultHeading");
+    const verifiedContent = document.getElementById("verifiedContent");
+    const hashDetails = document.getElementById("hashDetails");
+    const downloadBtn = document.getElementById("downloadBtn");
+
+    let activeTxId = null;
+    let acceptedCache = {};
+
+    async function pollInbox() {
+      try {
+        const res = await fetch("/inbox");
+        if (!res.ok) return;
+        const data = await res.json();
+
+        renderIncoming(data.pending || []);
+        renderAccepted(data.accepted || []);
+      } catch (err) {
+        console.error("Polling error:", err);
+      }
+    }
+
+    function renderIncoming(items) {
+      if (items.length === 0) {
+        incomingSection.style.display = "none";
+        incomingList.innerHTML = "";
+        return;
+      }
+
+      incomingSection.style.display = "block";
+      incomingList.innerHTML = items.map(item => `
+        <div class="transmission-item">
+          <div class="transmission-info">
+            <strong>Incoming Signed Payload (${item.filename})</strong>
+            <span>From Sender Key: ${item.sender_fp}... • ${item.timestamp}</span>
+          </div>
+          <div class="action-group">
+            <button class="btn btn-sm btn-accept" onclick="respondTransmission('${item.id}', 'accept')">Accept</button>
+            <button class="btn btn-sm btn-reject" onclick="respondTransmission('${item.id}', 'reject')">Reject</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderAccepted(items) {
+      if (items.length === 0) {
+        acceptedList.innerHTML = `<p class="empty-state">No accepted transmissions yet. Waiting for sender...</p>`;
+        return;
+      }
+
+      acceptedCache = {};
+      items.forEach(item => { acceptedCache[item.id] = item; });
+
+      acceptedList.innerHTML = items.map(item => `
+        <div class="transmission-item">
+          <div class="transmission-info">
+            <strong>${item.filename} (${item.id.slice(0, 6)})</strong>
+            <span>Sender Key: ${item.sender_fp}... • ${item.timestamp}</span>
+          </div>
+          <button class="btn btn-sm" onclick="openForVerify('${item.id}')">
+            Open &amp; Verify
+          </button>
+        </div>
+      `).join("");
+    }
+
+    async function respondTransmission(id, action) {
+      await fetch(`/transmission/${id}/${action}`, { method: "POST" });
+      pollInbox();
+    }
+
+    function openForVerify(id) {
+      const item = acceptedCache[id];
+      if (!item) return;
+
+      activeTxId = id;
+      senderPublicKeyVerify.value = item.sender_public_key;
+      selectedMeta.innerHTML = `Payload: ${item.filename}<br>Sender SHA-256 Digest: ${item.sha256_hash}<br>Digital Signature (Base64): ${item.signature_b64.slice(0, 72)}...`;
+      verifySection.style.display = "block";
+      resultBox.style.display = "none";
+      downloadBtn.style.display = "none";
+    }
+
+    async function runVerification(simulateTamper = false) {
+      if (!activeTxId) return;
+      verifyBtn.disabled = true;
+      tamperBtn.disabled = true;
+
+      try {
+        const res = await fetch(`/verify/${activeTxId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            simulate_tamper: simulateTamper,
+            sender_public_key: senderPublicKeyVerify.value.trim()
+          })
+        });
+        const data = await res.json();
+
+        resultBox.style.display = "block";
+        resultBox.className = "result-box " + (data.valid ? "result-valid" : "result-invalid");
+
+        if (data.valid) {
+          resultHeading.textContent = "VERIFIED: Decrypted & Authentic Digital Signature";
+          downloadBtn.href = `/download/${activeTxId}`;
+          downloadBtn.style.display = "inline-flex";
+        } else {
+          resultHeading.textContent = "VERIFICATION FAILED: Tampered Data or Wrong Sender Public Key";
+          downloadBtn.style.display = "none";
+        }
+
+        verifiedContent.textContent = data.content;
+        hashDetails.innerHTML = `
+          <strong>Sender SHA-256:</strong> ${data.original_hash}<br>
+          <strong>Receiver Recomputed SHA-256:</strong> ${data.recomputed_hash}
+        `;
+      } finally {
+        verifyBtn.disabled = false;
+        tamperBtn.disabled = false;
+      }
+    }
+
+    regenKeyBtn.addEventListener("click", async () => {
+      regenKeyBtn.disabled = true;
+      regenKeyBtn.textContent = "Generating...";
+      try {
+        const res = await fetch("/regenerate-keys", { method: "POST" });
+        const data = await res.json();
+        if (data.success) {
+          receiverPublicBox.textContent = data.public_key;
+          receiverPrivateBox.textContent = data.private_key;
+          fpLabel.textContent = `${data.fingerprint}...`;
+        }
+      } finally {
+        regenKeyBtn.disabled = false;
+        regenKeyBtn.textContent = "Regenerate Receiver Keys";
+      }
+    });
+
+    verifyBtn.addEventListener("click", () => runVerification(false));
+    tamperBtn.addEventListener("click", () => runVerification(true));
+
+    setInterval(pollInbox, 2000);
+    pollInbox();
+  </script>
+</body>
+</html>
