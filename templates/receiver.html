@@ -3,223 +3,216 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Digital Signature Studio — Receiver</title>
+  <title>Secure QR Studio — Receiver Node</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <style>
+    .notif-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #eff6ff;
+      border: 1.5px solid #3b82f6;
+      color: #1e3a8a;
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-top: 16px;
+      font-size: 13.5px;
+      animation: fadeIn 0.25s ease-in-out;
+    }
+    .btn-tick {
+      background: #16a34a;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease;
+    }
+    .btn-tick:hover {
+      background: #15803d;
+    }
+    .qr-wrapper {
+      position: relative;
+      width: 150px;
+      height: 150px;
+      flex-shrink: 0;
+    }
+    .scan-laser {
+      position: absolute;
+      left: 6px;
+      right: 6px;
+      height: 3px;
+      background: #16a34a;
+      box-shadow: 0 0 8px #22c55e;
+      top: 10px;
+      display: none;
+      animation: scanMove 1.1s linear infinite;
+    }
+    .qr-wrapper.scanning .scan-laser {
+      display: block;
+    }
+    @keyframes scanMove {
+      0% { top: 10px; }
+      50% { top: 136px; }
+      100% { top: 10px; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
 </head>
 <body>
-  <div class="card">
-    <div class="header-row">
-      <span class="badge">Receiver Node • Decrypt &amp; Verify</span>
-      <button type="button" class="btn btn-sm btn-outline" id="regenKeyBtn">Regenerate Receiver Keys</button>
+  <div class="container">
+    <div class="header">
+      <span class="badge green">RECEIVER NODE • HOST 2</span>
+      <h1>Secure QR Inbox</h1>
+      <p class="subtitle">Enter your exact Recipient ID below to unlock your private QR messages</p>
     </div>
-    <h1>Digital Signature Inbox</h1>
-    <p class="subtitle">Listening automatically via Receiver Public Key (<span id="fpLabel">{{ receiver_fingerprint }}...</span>)</p>
 
-    <div class="key-grid">
-      <div class="key-panel">
-        <label>Receiver Public Key <span class="key-tag tag-public">Node Identity</span></label>
-        <div class="mono-box" id="receiverPublicBox">{{ receiver_public_key }}</div>
+    <div class="row-2">
+      <div>
+        <label for="myRecipientId" style="margin-top:0;">Recipient ID </label>
+        <input type="text" id="myRecipientId" placeholder="e.g.," oninput="loadInbox()" />
       </div>
-      <div class="key-panel">
-        <label>Receiver Private Key <span class="key-tag tag-private">Decryption Key</span></label>
-        <div class="mono-box" id="receiverPrivateBox">{{ receiver_private_key }}</div>
+      <div style="display:flex; align-items:flex-end;">
+        <button class="btn btn-primary" style="width:100%;" onclick="loadInbox()">Check Inbox</button>
       </div>
     </div>
 
-    <div id="incomingSection" style="display: none;">
-      <div class="section-title">Incoming Signed &amp; Encrypted Transmissions</div>
-      <div id="incomingList"></div>
-    </div>
+    <!-- Live notification bar when a new encrypted QR arrives from Sender -->
+    <div id="liveNotification"></div>
 
-    <div class="section-title">Accepted Transmissions</div>
-    <div id="acceptedList">
-      <p class="empty-state">No accepted transmissions yet. Waiting for sender...</p>
-    </div>
-
-    <div id="verifySection" style="display: none;">
-      <div class="section-title">Decrypt &amp; Verify Selected Transmission</div>
-      <div class="form-group">
-        <label for="senderPublicKeyVerify">Sender's Public Key (Used to Verify Digital Signature)</label>
-        <textarea
-          id="senderPublicKeyVerify"
-          style="font-family: Consolas, monospace; font-size: 11px; min-height: 90px;"
-        ></textarea>
-      </div>
-      <div class="mono-box" id="selectedMeta"></div>
-
-      <div class="btn-row">
-        <button type="button" class="btn" id="verifyBtn">Decrypt &amp; Verify Signature</button>
-        <button type="button" class="btn btn-tamper" id="tamperBtn">Simulate Tampering</button>
-      </div>
-
-      <div class="result-box" id="resultBox">
-        <h4 id="resultHeading"></h4>
-        <p id="verifiedContent"></p>
-        <div class="hash-meta" id="hashDetails"></div>
-        <a id="downloadBtn" class="btn btn-sm btn-accept" style="display: none; margin-top: 12px; text-decoration: none;" download>
-          Download Verified File
-        </a>
-      </div>
+    <div id="inboxList" style="margin-top: 18px;">
+      <p class="subtitle">Enter your Recipient ID above to view incoming encrypted QR codes.</p>
     </div>
   </div>
 
   <script>
-    const regenKeyBtn = document.getElementById("regenKeyBtn");
-    const fpLabel = document.getElementById("fpLabel");
-    const receiverPublicBox = document.getElementById("receiverPublicBox");
-    const receiverPrivateBox = document.getElementById("receiverPrivateBox");
-    const incomingSection = document.getElementById("incomingSection");
-    const incomingList = document.getElementById("incomingList");
-    const acceptedList = document.getElementById("acceptedList");
-    const verifySection = document.getElementById("verifySection");
-    const senderPublicKeyVerify = document.getElementById("senderPublicKeyVerify");
-    const selectedMeta = document.getElementById("selectedMeta");
-    const verifyBtn = document.getElementById("verifyBtn");
-    const tamperBtn = document.getElementById("tamperBtn");
-    const resultBox = document.getElementById("resultBox");
-    const resultHeading = document.getElementById("resultHeading");
-    const verifiedContent = document.getElementById("verifiedContent");
-    const hashDetails = document.getElementById("hashDetails");
-    const downloadBtn = document.getElementById("downloadBtn");
+    const acknowledgedTx = new Set();
+    const decryptedCache = {};
+    let lastRenderedSignature = "";
 
-    let activeTxId = null;
-    let acceptedCache = {};
+    async function loadInbox(forceRender = false) {
+      const myId = document.getElementById("myRecipientId").value.trim();
+      const listDiv = document.getElementById("inboxList");
+      const notifDiv = document.getElementById("liveNotification");
 
-    async function pollInbox() {
-      try {
-        const res = await fetch("/inbox");
-        if (!res.ok) return;
-        const data = await res.json();
-
-        renderIncoming(data.pending || []);
-        renderAccepted(data.accepted || []);
-      } catch (err) {
-        console.error("Polling error:", err);
-      }
-    }
-
-    function renderIncoming(items) {
-      if (items.length === 0) {
-        incomingSection.style.display = "none";
-        incomingList.innerHTML = "";
+      if (!myId) {
+        notifDiv.innerHTML = "";
+        lastRenderedSignature = "";
+        listDiv.innerHTML = `<p class="subtitle">Enter your Recipient ID above to view incoming encrypted QR codes.</p>`;
         return;
       }
 
-      incomingSection.style.display = "block";
-      incomingList.innerHTML = items.map(item => `
-        <div class="transmission-item">
-          <div class="transmission-info">
-            <strong>Incoming Signed Payload (${item.filename})</strong>
-            <span>From Sender Key: ${item.sender_fp}... • ${item.timestamp}</span>
-          </div>
-          <div class="action-group">
-            <button class="btn btn-sm btn-accept" onclick="respondTransmission('${item.id}', 'accept')">Accept</button>
-            <button class="btn btn-sm btn-reject" onclick="respondTransmission('${item.id}', 'reject')">Reject</button>
-          </div>
-        </div>
-      `).join("");
-    }
+      const res = await fetch(`/api/inbox?recipient_id=${encodeURIComponent(myId)}`);
+      const data = await res.json();
+      const items = data.items || [];
 
-    function renderAccepted(items) {
       if (items.length === 0) {
-        acceptedList.innerHTML = `<p class="empty-state">No accepted transmissions yet. Waiting for sender...</p>`;
+        notifDiv.innerHTML = "";
+        lastRenderedSignature = "";
+        listDiv.innerHTML = `<p class="subtitle">No encrypted QR messages found for <strong>${myId.toUpperCase()}</strong>.</p>`;
         return;
       }
 
-      acceptedCache = {};
-      items.forEach(item => { acceptedCache[item.id] = item; });
-
-      acceptedList.innerHTML = items.map(item => `
-        <div class="transmission-item">
-          <div class="transmission-info">
-            <strong>${item.filename} (${item.id.slice(0, 6)})</strong>
-            <span>Sender Key: ${item.sender_fp}... • ${item.timestamp}</span>
-          </div>
-          <button class="btn btn-sm" onclick="openForVerify('${item.id}')">
-            Open &amp; Verify
-          </button>
-        </div>
-      `).join("");
-    }
-
-    async function respondTransmission(id, action) {
-      await fetch(`/transmission/${id}/${action}`, { method: "POST" });
-      pollInbox();
-    }
-
-    function openForVerify(id) {
-      const item = acceptedCache[id];
-      if (!item) return;
-
-      activeTxId = id;
-      senderPublicKeyVerify.value = item.sender_public_key;
-      selectedMeta.innerHTML = `Payload: ${item.filename}<br>Sender SHA-256 Digest: ${item.sha256_hash}<br>Digital Signature (Base64): ${item.signature_b64.slice(0, 72)}...`;
-      verifySection.style.display = "block";
-      resultBox.style.display = "none";
-      downloadBtn.style.display = "none";
-    }
-
-    async function runVerification(simulateTamper = false) {
-      if (!activeTxId) return;
-      verifyBtn.disabled = true;
-      tamperBtn.disabled = true;
-
-      try {
-        const res = await fetch(`/verify/${activeTxId}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            simulate_tamper: simulateTamper,
-            sender_public_key: senderPublicKeyVerify.value.trim()
-          })
-        });
-        const data = await res.json();
-
-        resultBox.style.display = "block";
-        resultBox.className = "result-box " + (data.valid ? "result-valid" : "result-invalid");
-
-        if (data.valid) {
-          resultHeading.textContent = "VERIFIED: Decrypted & Authentic Digital Signature";
-          downloadBtn.href = `/download/${activeTxId}`;
-          downloadBtn.style.display = "inline-flex";
-        } else {
-          resultHeading.textContent = "VERIFICATION FAILED: Tampered Data or Wrong Sender Public Key";
-          downloadBtn.style.display = "none";
-        }
-
-        verifiedContent.textContent = data.content;
-        hashDetails.innerHTML = `
-          <strong>Sender SHA-256:</strong> ${data.original_hash}<br>
-          <strong>Receiver Recomputed SHA-256:</strong> ${data.recomputed_hash}
-        `;
-      } finally {
-        verifyBtn.disabled = false;
-        tamperBtn.disabled = false;
+      // Check for newest unacknowledged QR packet from Sender
+      const latest = items[0];
+      if (!acknowledgedTx.has(latest.tx_id) && !decryptedCache[latest.tx_id]) {
+        notifDiv.innerHTML = `
+          <div class="notif-banner">
+            <div>
+              <strong>New Encrypted QR Received from Sender (TX #${latest.tx_id})</strong><br />
+              <span>Click the tick mark to scan the QR code and reveal the secret message.</span>
+            </div>
+            <button class="btn-tick" title="Scan & Reveal QR" onclick="acknowledgeAndScan('${latest.tx_id}')">
+              ✓ Scan & Reveal
+            </button>
+          </div>`;
+      } else {
+        notifDiv.innerHTML = "";
       }
+
+      // Avoid overwriting active scan animations or decrypted cards unless list changed
+      const signature = items.map((i) => i.tx_id).join(",") + "|" + myId.toUpperCase();
+      if (!forceRender && signature === lastRenderedSignature) {
+        return;
+      }
+      lastRenderedSignature = signature;
+
+      listDiv.innerHTML = items
+        .map((item) => {
+          const cachedHtml = decryptedCache[item.tx_id] || "";
+          return `
+            <div class="qr-card" id="card-${item.tx_id}">
+              <div class="qr-flex">
+                <div class="qr-wrapper" id="qr-wrap-${item.tx_id}">
+                  <img class="qr-thumb" src="data:image/png;base64,${item.qr_png_b64}" alt="Received QR" />
+                  <div class="scan-laser"></div>
+                </div>
+                <div style="flex:1;">
+                  <strong>Encrypted QR Packet • TX #${item.tx_id}</strong>
+                  <div class="meta-text">Target Recipient ID: <strong>${item.recipient_id}</strong> • Received at ${item.timestamp}</div>
+                  <div class="meta-text">SHA-256: ${item.sha256_digest}</div>
+                  <div style="margin-top: 12px; display:flex; gap:10px; align-items:center;">
+                    <button class="btn-tick" onclick="acknowledgeAndScan('${item.tx_id}')">
+                      ✓ Scan & Decrypt QR
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div id="res-${item.tx_id}">${cachedHtml}</div>
+            </div>`;
+        })
+        .join("");
     }
 
-    regenKeyBtn.addEventListener("click", async () => {
-      regenKeyBtn.disabled = true;
-      regenKeyBtn.textContent = "Generating...";
-      try {
-        const res = await fetch("/regenerate-keys", { method: "POST" });
-        const data = await res.json();
-        if (data.success) {
-          receiverPublicBox.textContent = data.public_key;
-          receiverPrivateBox.textContent = data.private_key;
-          fpLabel.textContent = `${data.fingerprint}...`;
-        }
-      } finally {
-        regenKeyBtn.disabled = false;
-        regenKeyBtn.textContent = "Regenerate Receiver Keys";
+    async function acknowledgeAndScan(txId) {
+      acknowledgedTx.add(txId);
+      document.getElementById("liveNotification").innerHTML = "";
+
+      const enteredId = document.getElementById("myRecipientId").value.trim();
+      const wrap = document.getElementById(`qr-wrap-${txId}`);
+      const resDiv = document.getElementById(`res-${txId}`);
+
+      if (!resDiv) return;
+
+      // Step 1: Visual QR scanning feedback first
+      if (wrap) wrap.classList.add("scanning");
+      resDiv.innerHTML = `<div class="result-box">Scanning encrypted QR code & verifying Recipient ID...</div>`;
+
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+
+      // Step 2: Decrypt and reveal message
+      const res = await fetch(`/api/decrypt-item/${txId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient_id: enteredId }),
+      });
+      const data = await res.json();
+
+      if (wrap) wrap.classList.remove("scanning");
+
+      if (data.status !== "ok") {
+        const errHtml = `<div class="result-box result-invalid">${data.message}</div>`;
+        resDiv.innerHTML = errHtml;
+        return;
       }
-    });
 
-    verifyBtn.addEventListener("click", () => runVerification(false));
-    tamperBtn.addEventListener("click", () => runVerification(true));
+      const validHtml = `
+        <div class="result-box result-valid">
+          <strong>QR SCANNED & DECRYPTED FOR ${data.recipient_id}</strong>
+          <div class="decoded-message">${data.message}</div>
+        </div>`;
+      decryptedCache[txId] = validHtml;
+      resDiv.innerHTML = validHtml;
+    }
 
-    setInterval(pollInbox, 2000);
-    pollInbox();
+    setInterval(() => loadInbox(false), 3000);
   </script>
 </body>
 </html>

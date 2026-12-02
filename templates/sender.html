@@ -3,167 +3,76 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Digital Signature Studio — Sender</title>
+  <title>Secure QR Studio — Sender Node</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
-  <div class="card">
-    <div class="header-row">
-      <span class="badge">Sender Node • RSA-2048 + SHA-256</span>
-      <button type="button" class="btn btn-sm btn-outline" id="regenKeyBtn">Regenerate Sender Keys</button>
-    </div>
-    <h1>Digital Signature Studio</h1>
-    <p class="subtitle">Sign with Sender Private Key &amp; Encrypt with Receiver Public Key</p>
-
-    <div class="key-grid">
-      <div class="key-panel">
-        <label>Sender Public Key <span class="key-tag tag-public">Verification Key</span></label>
-        <div class="mono-box" id="senderPublicBox">{{ sender_public_key }}</div>
-      </div>
-      <div class="key-panel">
-        <label>Sender Private Key <span class="key-tag tag-private">Signing Key</span></label>
-        <div class="mono-box" id="senderPrivateBox">{{ sender_private_key }}</div>
-      </div>
+  <div class="container">
+    <div class="header">
+      <span class="badge">SENDER NODE • HOST 1</span>
+      <h1>Secure QR Code Message System</h1>
+      <p class="subtitle">Encrypt & push an encrypted QR directly using only the recipient's ID</p>
     </div>
 
-    <form id="senderForm">
-      <div class="form-group">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <label for="receiverPublicKey" style="margin-bottom: 0;">Receiver's Public Key (Destination &amp; Encryption Key)</label>
-          <button type="button" class="btn btn-sm btn-outline" id="fetchReceiverKeyBtn">Fetch Receiver Public Key</button>
-        </div>
-        <textarea
-          id="receiverPublicKey"
-          name="receiver_public_key"
-          placeholder="-----BEGIN PUBLIC KEY-----&#10;Paste Receiver's Public Key or click 'Fetch Receiver Public Key'..."
-          style="font-family: Consolas, monospace; font-size: 11.5px; min-height: 95px;"
-          required
-        ></textarea>
-        <div class="key-status" id="receiverKeyStatus"></div>
+    <div class="row-2">
+      <div>
+        <label for="recipientId">Recipient ID</label>
+        <input type="text" id="recipientId" placeholder="e.g.," />
       </div>
-
-      <div class="form-group">
-        <label for="secretMessage">Message to Sign &amp; Encrypt</label>
-        <textarea
-          id="secretMessage"
-          name="message"
-          placeholder="Enter your confidential message..."
-        ></textarea>
+      <div>
+        <label for="expiryMinutes">Self-Destruct Timer</label>
+        <select id="expiryMinutes">
+          <option value="0">Never Expires</option>
+          <option value="5">5 Minutes</option>
+          <option value="15">15 Minutes</option>
+          <option value="60">1 Hour</option>
+        </select>
       </div>
+    </div>
 
-      <div class="form-group">
-        <label for="documentFile">Or Attach a Document to Sign &amp; Encrypt (Optional)</label>
-        <input
-          type="file"
-          id="documentFile"
-          name="document"
-        />
-      </div>
+    <label for="secretMessage">Secret Message to Hide in QR</label>
+    <textarea id="secretMessage" rows="4" placeholder="Enter your confidential message..."></textarea>
 
-      <button type="submit" class="btn" id="sendBtn">Sign, Encrypt &amp; Send</button>
-    </form>
+    <button class="btn btn-primary btn-full" type="button" onclick="encryptAndPushQR()">
+      Encrypt, Generate QR & Send
+    </button>
 
-    <div class="status-banner" id="statusBanner"></div>
+    <div id="senderOutput"></div>
   </div>
 
   <script>
-    const senderForm = document.getElementById("senderForm");
-    const statusBanner = document.getElementById("statusBanner");
-    const sendBtn = document.getElementById("sendBtn");
-    const regenKeyBtn = document.getElementById("regenKeyBtn");
-    const fetchReceiverKeyBtn = document.getElementById("fetchReceiverKeyBtn");
-    const senderPublicBox = document.getElementById("senderPublicBox");
-    const senderPrivateBox = document.getElementById("senderPrivateBox");
-    const receiverPublicKeyInput = document.getElementById("receiverPublicKey");
-    const receiverKeyStatus = document.getElementById("receiverKeyStatus");
+    async function encryptAndPushQR() {
+      const out = document.getElementById("senderOutput");
+      out.innerHTML = `<div class="result-box">Encrypting message with AES-256-GCM & pushing QR to Receiver...</div>`;
 
-    async function loadReceiverKey() {
-      try {
-        const res = await fetch("/fetch-active-receiver-key");
-        const data = await res.json();
-        if (data.found && data.public_key) {
-          receiverPublicKeyInput.value = data.public_key;
-          receiverKeyStatus.className = "key-status found";
-          receiverKeyStatus.textContent = `Receiver Public Key loaded (Fingerprint: ${data.fingerprint}...) ✓`;
-        } else {
-          receiverKeyStatus.className = "key-status missing";
-          receiverKeyStatus.textContent = "Receiver node not reachable yet—start receiver_app.py or paste Receiver's Public Key manually.";
-        }
-      } catch (err) {
-        receiverKeyStatus.className = "key-status missing";
-        receiverKeyStatus.textContent = "Could not reach Receiver node.";
-      }
-    }
+      const res = await fetch("/send-qr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipient_id: document.getElementById("recipientId").value.trim(),
+          expiry_minutes: document.getElementById("expiryMinutes").value,
+          secret_message: document.getElementById("secretMessage").value,
+        }),
+      });
+      const data = await res.json();
 
-    fetchReceiverKeyBtn.addEventListener("click", loadReceiverKey);
-    window.addEventListener("DOMContentLoaded", loadReceiverKey);
-
-    regenKeyBtn.addEventListener("click", async () => {
-      regenKeyBtn.disabled = true;
-      regenKeyBtn.textContent = "Generating...";
-      try {
-        const res = await fetch("/regenerate-keys", { method: "POST" });
-        const data = await res.json();
-        if (data.success) {
-          senderPublicBox.textContent = data.public_key;
-          senderPrivateBox.textContent = data.private_key;
-          statusBanner.style.display = "block";
-          statusBanner.textContent = "Generated fresh Sender RSA-2048 Public & Private Key pair.";
-        }
-      } finally {
-        regenKeyBtn.disabled = false;
-        regenKeyBtn.textContent = "Regenerate Sender Keys";
-      }
-    });
-
-    senderForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const receiverPublicKey = receiverPublicKeyInput.value.trim();
-      const message = document.getElementById("secretMessage").value;
-      const docFile = document.getElementById("documentFile").files[0];
-
-      if (!receiverPublicKey) return;
-      if (!message && !docFile) {
-        statusBanner.style.display = "block";
-        statusBanner.textContent = "Please enter a message or attach a document.";
+      if (data.status !== "ok") {
+        out.innerHTML = `<div class="result-box result-invalid">${data.message}</div>`;
         return;
       }
 
-      sendBtn.disabled = true;
-      sendBtn.textContent = "Signing, Encrypting & Pushing...";
-      statusBanner.style.display = "block";
-      statusBanner.textContent = "1) Hashing with SHA-256  2) Signing with Sender Private Key  3) Encrypting with Receiver Public Key...";
-
-      const formData = new FormData();
-      formData.append("receiver_public_key", receiverPublicKey);
-      formData.append("message", message);
-      if (docFile) {
-        formData.append("document", docFile);
-      }
-
-      try {
-        const res = await fetch("/sign-and-send", {
-          method: "POST",
-          body: formData
-        });
-        const data = await res.json();
-
-        if (res.ok && data.success) {
-          statusBanner.innerHTML = `
-            <strong>Signed &amp; Encrypted transmission pushed to Receiver's Public Key inbox.</strong><br>
-            SHA-256 Digest: <code>${data.sha256_hash}</code><br>
-            RSA-PSS Signature: <code>${data.signature_b64.slice(0, 64)}...</code>
-          `;
-        } else {
-          statusBanner.textContent = data.error || "Failed to send transmission.";
-        }
-      } catch (err) {
-        statusBanner.textContent = "Network error while pushing to receiver.";
-      } finally {
-        sendBtn.disabled = false;
-        sendBtn.textContent = "Sign, Encrypt & Send";
-      }
-    });
+      out.innerHTML = `
+        <div class="qr-card">
+          <div class="qr-flex">
+            <img class="qr-thumb" src="data:image/png;base64,${data.qr_png_b64}" alt="Encrypted QR" />
+            <div style="flex:1;">
+              <strong style="color:#15803d;">SENT TO RECEIVER (TX: ${data.tx_id})</strong>
+              <div class="meta-text">Recipient ID: ${data.recipient_id}</div>
+              <div class="meta-text">SHA-256: ${data.sha256_digest}</div>
+            </div>
+          </div>
+        </div>`;
+    }
   </script>
 </body>
 </html>
